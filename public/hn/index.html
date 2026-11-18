@@ -593,7 +593,7 @@
       for (const [id, date] of [['prev', prevDate], ['next', nextDate]]) {
         const link = document.getElementById(`btn-${id}`);
         link.setAttribute('aria-disabled', String(!date));
-        if (date) link.href = `?${new URLSearchParams({ date })}`;
+        if (date) link.href = date === todayKST ? '/hn/' : `?${new URLSearchParams({ date })}`;
         else link.removeAttribute('href');
       }
 

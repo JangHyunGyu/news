@@ -296,7 +296,7 @@ export default {
       return forwardClientErrorToCentral(request);
     }
 
-    if (path === '/hn' || path === '/hn/index.html' || path === '/articles' || path === '/articles/index.html'
+    if (path === '/hn' || path.startsWith('/hn/') || path === '/articles' || path.startsWith('/articles/')
       || path.startsWith('/article/') || path === '/sitemap.xml' || path.startsWith('/sitemaps/')) {
       return await servePublication(request, env, newsTemplate.replace(/\r\n/g, '\n'), staticSitemap);
     }

@@ -54,17 +54,18 @@ export function renderCards(rows) {
 }
 
 export function renderEdition(template, edition, requestedDate) {
-  const path = requestedDate ? editionPath(edition.date) : '/hn/';
+  const current = today();
+  const path = requestedDate && edition.date < current ? editionPath(edition.date) : '/hn/';
   const title = `${edition.date} Hacker News 한국어 뉴스 | HN 탑10`;
   const schema = collectionSchema(ORIGIN + path, title, edition.news.filter(row => row.article_id));
   let html = metadata(template, { title, path, description: edition.news.slice(0, 3).map(row => row.translated_title).join(' · ').slice(0, 200), schema });
-  html = html.replace(/(<span id="badge-text">)[\s\S]*?(<\/span>)/, `$1${edition.date === today() ? '오늘 업데이트' : '아카이브'}$2`)
+  html = html.replace(/(<span id="badge-text">)[\s\S]*?(<\/span>)/, `$1${edition.date === current ? '오늘 업데이트' : '아카이브'}$2`)
     .replace('<p class="hero-date" id="hero-date"></p>', `<p class="hero-date" id="hero-date">${dateLabel(edition.date)}</p>`)
     .replace(/(<section class="news-list" id="news-list"[^>]*>)[\s\S]*?(<\/section>)/, () => `<section class="news-list" id="news-list" aria-label="뉴스 목록">${renderCards(edition.news)}</section>`)
     .replace(/<noscript>[\s\S]*?<\/noscript>/, '')
     .replace('<script>\n  const API', `<script id="news-data" type="application/json">${json(edition)}</script>\n<script>\n  const API`);
   for (const [id, date] of [['prev', edition.prevDate], ['next', edition.nextDate]]) {
-    if (date) html = html.replace(`id="btn-${id}" role="button" aria-disabled="true"`, `id="btn-${id}" role="button" aria-disabled="false" href="${editionPath(date)}"`);
+    if (date) html = html.replace(`id="btn-${id}" role="button" aria-disabled="true"`, `id="btn-${id}" role="button" aria-disabled="false" href="${date === current ? '/hn/' : editionPath(date)}"`);
   }
   return html;
 }
@@ -135,7 +136,8 @@ async function sitemap(path, env, staticSitemap) {
   const entry = (path, modified) => `<url><loc>${escape(ORIGIN + path)}</loc>${modified ? `<lastmod>${escape(modified)}</lastmod>` : ''}</url>`;
   const set = entries => xml(`<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${entries}</urlset>`);
   if (path === '/sitemap.xml') {
-    const counts = await env.DB.prepare('SELECT (SELECT COUNT(*) FROM articles) AS articles, (SELECT COUNT(DISTINCT date) FROM news) AS dates').first();
+    const current = today();
+    const counts = await env.DB.prepare('SELECT (SELECT COUNT(*) FROM articles) AS articles, (SELECT COUNT(DISTINCT date) FROM news WHERE date < ?) AS dates').bind(current).first();
     const paths = ['/sitemaps/pages.xml'];
     for (const kind of ['articles', 'dates']) for (let i = 1; i <= Math.ceil(counts[kind] / SITEMAP_SIZE); i++) paths.push(`/sitemaps/${kind}-${i}.xml`);
     return xml(`<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${paths.map(p => `<sitemap><loc>${ORIGIN + p}</loc></sitemap>`).join('')}</sitemapindex>`);
@@ -155,7 +157,7 @@ async function sitemap(path, env, staticSitemap) {
   const offset = (Number(match[2]) - 1) * SITEMAP_SIZE;
   const { results } = match[1] === 'articles'
     ? await env.DB.prepare('SELECT id, modified_at FROM articles ORDER BY id LIMIT ? OFFSET ?').bind(SITEMAP_SIZE, offset).all()
-    : await env.DB.prepare('SELECT date, MAX(created_at) AS modified_at FROM news GROUP BY date ORDER BY date LIMIT ? OFFSET ?').bind(SITEMAP_SIZE, offset).all();
+    : await env.DB.prepare('SELECT date, MAX(created_at) AS modified_at FROM news WHERE date < ? GROUP BY date ORDER BY date LIMIT ? OFFSET ?').bind(today(), SITEMAP_SIZE, offset).all();
   if (!results.length) return missing();
   return set(results.map(row => entry(match[1] === 'articles' ? articlePath(row.id) : editionPath(row.date), row.modified_at && new Date(row.modified_at.replace(' ', 'T') + (/Z$|[+-]\d\d:\d\d$/.test(row.modified_at) ? '' : 'Z')).toISOString())).join(''));
 }
@@ -168,17 +170,30 @@ export async function servePublication(request, env, template, staticSitemap) {
   else if (path === '/articles' || path === '/articles/index.html') result = redirect('/articles/' + url.search);
   else if (path === '/hn/') {
     const date = url.searchParams.get('date');
-    if (date !== null && !validDate(date)) return missing();
-    const edition = await readEdition(env.DB, date || today(), { exact: date !== null });
-    result = edition ? response(renderEdition(template, edition, date)) : missing();
+    if (date !== null && !validDate(date)) result = missing();
+    else {
+      const edition = await readEdition(env.DB, date || today(), { exact: date !== null });
+      result = edition ? response(renderEdition(template, edition, date)) : missing();
+    }
+  } else if (path.startsWith('/hn/')) {
+    const datedMatch = path.match(/^\/hn\/(\d{4}-\d{2}-\d{2})(?:\/|\/index\.html)?$/);
+    if (!datedMatch || !validDate(datedMatch[1])) result = missing();
+    else {
+      const exists = await env.DB.prepare('SELECT 1 FROM news WHERE date = ? LIMIT 1').bind(datedMatch[1]).first();
+      result = exists ? redirect(editionPath(datedMatch[1])) : missing();
+    }
   } else if (path === '/articles/') result = await renderCatalog(request, env, template);
   else if (path === '/sitemap.xml' || path.startsWith('/sitemaps/')) result = await sitemap(path, env, staticSitemap);
   else {
-    const match = path.match(/^\/article\/([1-9]\d{0,14})(\/|\/index\.html)?$/);
-    if (!match) return missing();
-    if (match[2]) return redirect(articlePath(match[1]) + url.search);
-    const article = await env.DB.prepare('SELECT * FROM articles WHERE id = ?').bind(Number(match[1])).first();
-    result = article ? response(renderArticle(template, article)) : missing();
+    const match = path.match(/^\/(article|articles)\/([1-9]\d{0,14})(\/|\/index\.html)?$/);
+    if (!match) result = missing();
+    else {
+      const article = await env.DB.prepare('SELECT * FROM articles WHERE id = ?').bind(Number(match[2])).first();
+      if (!article) result = missing();
+      else result = match[1] === 'articles' || match[3]
+        ? redirect(articlePath(article.id) + url.search)
+        : response(renderArticle(template, article));
+    }
   }
   return request.method === 'HEAD' ? new Response(null, { status: result.status, headers: result.headers }) : result;
 }

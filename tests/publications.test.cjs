@@ -145,3 +145,63 @@ test('large catalogs split sitemaps without dropping older URLs and reject pages
   assert.match(await (await request('/articles/?page=2')).text(), /canonical" href="https:\/\/news.archerlab.dev\/articles\/\?page=2"/);
   assert.equal((await request('/articles/?page=35')).status, 404);
 });
+
+test('today edition canonicalizes to /hn/, sitemaps omit today query URL, and legacy paths redirect or 404', async () => {
+  const { DB, sqlite } = database();
+  const { servePublication } = await seo;
+  const todayKST = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+  addDaily(sqlite, { hn_id: 123, date: '2026-10-10', created_at: '2026-10-09 14:00:00' });
+  addDaily(sqlite, { hn_id: 124, date: todayKST, created_at: new Date().toISOString().slice(0, 19).replace('T', ' ') });
+  sqlite.exec(migration);
+
+  const vm = require('node:vm');
+  const indexSource = fs.readFileSync(path.join(root, 'src/index.js'), 'utf8')
+    .replace(/^import .*;\r?\n/gm, '')
+    .replace('export default {', 'const worker = {')
+    + '\nmodule.exports = worker;';
+  const ctx = {
+    module: { exports: {} }, exports: {}, servePublication, newsTemplate: template, staticSitemap: sitemap,
+    prepareNews: async () => [], storeNews: async () => {},
+    Request, Response, URL, Date, console, fetch: async () => new Response('ok'),
+    AbortSignal, setTimeout, clearTimeout,
+  };
+  vm.runInNewContext(indexSource, ctx);
+  const worker = ctx.module.exports;
+  const fetchEnv = { DB, ASSETS: { fetch: () => new Response('asset fallback', { status: 404 }) } };
+  const request = p => worker.fetch(new Request('https://news.archerlab.dev' + p), fetchEnv, {});
+
+  const todayHome = await (await request('/hn/')).text();
+  const todayQuery = await (await request(`/hn/?date=${todayKST}`)).text();
+  for (const html of [todayHome, todayQuery]) {
+    assert.match(html, /rel="canonical" href="https:\/\/news\.archerlab\.dev\/hn\/"/);
+    assert.match(html, /property="og:url" content="https:\/\/news\.archerlab\.dev\/hn\/"/);
+  }
+
+  const archive = await (await request('/hn/?date=2026-10-10')).text();
+  assert.match(archive, /rel="canonical" href="https:\/\/news\.archerlab\.dev\/hn\/\?date=2026-10-10"/);
+  assert.match(archive, /id="btn-next"[^>]*href="\/hn\/"/);
+
+  const pagesXml = await (await request('/sitemaps/pages.xml')).text();
+  assert.match(pagesXml, /<loc>https:\/\/news\.archerlab\.dev\/hn\/<\/loc>/);
+  const datesXml = await (await request('/sitemaps/dates-1.xml')).text();
+  assert.match(datesXml, /https:\/\/news\.archerlab\.dev\/hn\/\?date=2026-10-10/);
+  assert.doesNotMatch(datesXml, new RegExp(`date=${todayKST}`));
+
+  for (const legacyDate of ['/hn/2026-10-10', '/hn/2026-10-10/']) {
+    const res = await request(legacyDate);
+    assert.equal(res.status, 301, legacyDate);
+    assert.equal(res.headers.get('location'), 'https://news.archerlab.dev/hn/?date=2026-10-10');
+  }
+
+  for (const legacyArticle of ['/articles/1', '/articles/1/']) {
+    const res = await request(legacyArticle);
+    assert.equal(res.status, 301, legacyArticle);
+    assert.equal(res.headers.get('location'), 'https://news.archerlab.dev/article/1');
+  }
+
+  for (const missingPath of ['/hn/2025-01-01', '/hn/2026-02-29', '/hn/unknown', '/articles/999', '/article/999/']) {
+    const res = await request(missingPath);
+    assert.equal(res.status, 404, missingPath);
+    assert.match(res.headers.get('x-robots-tag'), /noindex/);
+  }
+});
