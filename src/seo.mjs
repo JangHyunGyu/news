@@ -81,7 +81,7 @@ function documentShell(template, options, content) {
     .replaceAll('href="../assets/', 'href="/assets/').replaceAll('src="../assets/', 'src="/assets/')
     .replace(/<meta property="og:site_name"[^>]*>/, '<meta property="og:site_name" content="ArcherLab 뉴스">');
   return `<!DOCTYPE html><html lang="ko"><head>${head}
-    <style>.article-page{max-width:760px;width:100%;margin:0 auto;padding:2rem 1.5rem 3rem}.article-page h1{font-size:clamp(1.5rem,4vw,2rem);line-height:1.5;margin:1rem 0}.article-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.9;margin:1rem 0}.article-page a{color:var(--link)}.article-meta{color:var(--text-muted);font-size:.85rem;line-height:1.8}.article-page nav{display:flex;gap:1rem;margin:1.5rem 0}.article-list{list-style:none}.article-list li{padding:1rem 0;border-bottom:1px solid var(--border)}.article-list h2{font-size:1.1rem;line-height:1.6}.article-list p{margin-top:.5rem;color:var(--text-muted);line-height:1.7}</style>
+    <style>.article-page{max-width:760px;width:100%;margin:0 auto;padding:32px clamp(16px,4vw,28px) calc(48px + env(safe-area-inset-bottom,0px))}.article-page h1{font-size:clamp(1.45rem,4vw,2rem);letter-spacing:-0.03em;line-height:1.4;margin:16px 0 12px}.article-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.88;margin:12px 0;color:#c4cad4}.article-page a{color:var(--link)}.article-meta{color:var(--text-muted);font-size:.85rem;line-height:1.75}.article-page nav{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0}.article-page nav a{display:inline-flex;align-items:center;min-height:38px;padding:0 12px;border-radius:10px;border:1px solid var(--border-strong);background:var(--surface);color:var(--text);text-decoration:none;font-size:.84rem;font-weight:600;transition:border-color .15s}.article-page nav a:hover{border-color:var(--accent)}.article-page section{margin:24px 0}.article-list{list-style:none}.article-list li{padding:18px 0;border-bottom:1px solid var(--border)}.article-list h2{font-size:1.05rem;line-height:1.55;letter-spacing:-0.015em}.article-list h2 a{color:var(--text);text-decoration:none}.article-list h2 a:hover{color:var(--link)}.article-list p{margin-top:6px;color:var(--text-muted);line-height:1.68}</style>
     </head><body><main class="article-page">${content}</main></body></html>`;
 }
 
@@ -100,13 +100,12 @@ export function renderArticle(template, article) {
   return documentShell(template, { title: `${article.title} | ArcherLab 뉴스`, path, description: article.summary, schema, type: 'article' }, `
     <nav><a href="/">ArcherLab 뉴스</a><a href="/articles/">기사 목록</a><a href="/articles/?category=${article.category}">${escape(CATEGORIES[article.category])}</a></nav>
     <article><h1>${escape(article.title)}</h1>
-      <p class="article-meta">ArcherLab · AI 번역·요약 · 출처: ${escape(article.source_name)}<br>
+      <p class="article-meta">ArcherLab · 출처: ${escape(article.source_name)}<br>
       게시 <time datetime="${escape(article.published_at)}">${formatted(article.published_at)}</time> (KST)
       ${article.modified_at !== article.published_at ? `<br>수정 <time datetime="${escape(article.modified_at)}">${formatted(article.modified_at)}</time> (KST)` : ''}</p>
       <div>${renderArticleBody(article.body)}</div>
       <nav><a href="${escape(article.original_url)}" rel="noopener noreferrer" target="_blank">원문 보기 →</a>
       ${article.source_key === 'hacker-news' && /^\d+$/.test(article.source_item_id) ? `<a href="https://news.ycombinator.com/item?id=${article.source_item_id}" rel="noopener noreferrer" target="_blank">HN 토론 →</a>` : ''}</nav>
-      <p class="article-meta">AI가 번역·요약한 글입니다. 정확한 표현과 세부 내용은 원문에서 확인해 주세요.</p>
     </article>`);
 }
 
