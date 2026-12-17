@@ -176,8 +176,33 @@
     .header-actions {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       flex-shrink: 0;
+      flex-wrap: nowrap;
+    }
+
+    .header-actions > [data-archerlab-account-slot] {
+      display: inline-flex;
+      align-items: center;
+      flex-shrink: 0;
+      --al-min-height: 36px;
+      --al-compact-size: 34px;
+    }
+
+    @media (max-width: 400px) {
+      .header-inner {
+        padding: 0 12px;
+        gap: 6px;
+      }
+      .header-back span {
+        display: none;
+      }
+      .header-back {
+        width: 34px;
+        min-height: 34px;
+        padding: 0;
+        justify-content: center;
+      }
     }
 
     .header-back {
