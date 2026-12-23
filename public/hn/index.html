@@ -926,7 +926,25 @@
   document.getElementById('modal-backdrop').addEventListener('click', e => {
     if (e.target === e.currentTarget) requestClose();
   });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') requestClose(); });
+  // 열린 모달 안에서만 Tab 초점 순환
+  function trapModalFocus(e) {
+    const backdrop = document.getElementById('modal-backdrop');
+    if (e.key !== 'Tab' || !backdrop.classList.contains('open')) return;
+    const first = document.getElementById('modal-close');
+    const last = document.getElementById('modal-hn');
+    const active = document.activeElement;
+    let target = null;
+    if (!backdrop.contains(active)) target = first;
+    else if (e.shiftKey && active === first) target = last;
+    else if (!e.shiftKey && active === last) target = first;
+    if (!target) return;
+    e.preventDefault();
+    target.focus();
+  }
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') requestClose();
+    trapModalFocus(e);
+  });
 
   window.addEventListener('popstate', () => {
     if (!modalState) return;

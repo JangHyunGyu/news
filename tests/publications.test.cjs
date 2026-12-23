@@ -205,3 +205,15 @@ test('today edition canonicalizes to /hn/, sitemaps omit today query URL, and le
     assert.match(res.headers.get('x-robots-tag'), /noindex/);
   }
 });
+
+test('replacement patterns in article text do not corrupt the embedded edition data', async () => {
+  const { DB, sqlite } = database();
+  const { servePublication } = await seo;
+  const title = "price $'5, a $& b, x $$ y, c $` d, ok $5";
+  addDaily(sqlite, { translated_title: title, explanation: title });
+  sqlite.exec(migration);
+  const list = await (await servePublication(new Request('https://news.archerlab.dev/hn/?date=2026-10-10'), { DB }, template, sitemap)).text();
+  const data = JSON.parse(list.match(/<script id="news-data" type="application\/json">([\s\S]*?)<\/script>/)[1]);
+  assert.equal(data.news[0].translated_title, title);
+  assert.equal(data.news[0].explanation, title);
+});

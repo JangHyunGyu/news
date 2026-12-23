@@ -4,6 +4,9 @@ import newsTemplate from '../public/hn/index.html';
 import staticSitemap from '../public/sitemap.xml';
 
 const HN_API = 'https://hacker-news.firebaseio.com/v0';
+const MAIN_CRON = '0 14 * * *';
+// Cron 실행 한도 15분 전에 저장까지 마치기 위한 번역 제한 시간
+const CRON_TRANSLATION_DEADLINE_MS = 12 * 60 * 1000;
 const CENTRAL_ERROR_LOG_ENDPOINT = 'https://chatbot-api.yama5993.workers.dev/error-logs';
 
 const KOREAN_NEWS_PROSE_SYSTEM = `당신은 IT를 처음 접하는 독자에게 기사의 원문 전체를 쉽게 풀어 전달하는 한국어 번역가입니다.
@@ -41,6 +44,12 @@ async function ensurePerfStatsColumn(env, name, type) {
 
 function getKSTDate(offsetDays = 0) {
   return new Date(Date.now() + 9 * 3600000 + offsetDays * 86400000).toISOString().split('T')[0];
+}
+
+// KST 21시 이후 수집분은 다음 날짜로 저장
+function getEditionDate() {
+  const kstHour = new Date(Date.now() + 9 * 3600000).getUTCHours();
+  return getKSTDate(kstHour >= 21 ? 1 : 0);
 }
 
 function isValidISODate(value) {
@@ -134,10 +143,18 @@ async function fetchStory(id) {
 
 async function getTop10Stories() {
   const ids = await fetchTopStories();
-  const stories = await Promise.all(ids.map(fetchStory));
-  return stories
+  let failed = 0;
+  const items = await Promise.all(ids.map(id => fetchStory(id).catch(error => {
+    failed++;
+    console.error('[HN News] story fetch failed', id, error?.message || error);
+    return null;
+  })));
+  const stories = items
     .filter(s => s && s.type === 'story' && s.title && !s.deleted && !s.dead)
     .slice(0, 10);
+  // 조회 실패로 10건을 못 채운 목록의 저장 방지, 재시도 Cron에서 다시 수집
+  if (failed && stories.length < 10) throw new Error(`Hacker News story fetch failed (${failed}/${ids.length})`);
+  return stories;
 }
 
 async function completeNewsTranslation(prompt, env, ctx) {
@@ -168,10 +185,9 @@ async function completeNewsTranslation(prompt, env, ctx) {
   return result;
 }
 
-async function crawlAndStore(env, overrideDate, ctx, refresh = false, shortenOnly = false) {
+async function crawlAndStore(env, overrideDate, ctx, refresh = false, shortenOnly = false, deadlineMs = 0) {
   if (overrideDate !== undefined && overrideDate !== null && !isValidISODate(overrideDate)) throw new Error('Invalid crawl date');
-  const kstHour = new Date(Date.now() + 9 * 3600000).getUTCHours();
-  const date = overrideDate || getKSTDate(kstHour >= 21 ? 1 : 0);
+  const date = overrideDate || getEditionDate();
   let stories;
   if (refresh) {
     const { results } = await env.DB.prepare('SELECT * FROM news WHERE date = ? ORDER BY rank').bind(date).all();
@@ -195,10 +211,17 @@ async function crawlAndStore(env, overrideDate, ctx, refresh = false, shortenOnl
     stories = await getTop10Stories();
     if (!stories.length) throw new Error('No Hacker News articles available');
   }
-  const translations = await prepareNews(stories, prompt => completeNewsTranslation(prompt, env, ctx), fetch, { shortenOnly: refresh && shortenOnly });
+  const translations = await prepareNews(stories, prompt => completeNewsTranslation(prompt, env, ctx), fetch, { shortenOnly: refresh && shortenOnly, deadlineMs });
   if (!translations.some(item => ['full', 'summary'].includes(item.translation_status))) throw new Error('No complete article translations; existing news preserved');
   await storeNews(env, date, stories, translations, refresh);
   console.log('[HN News] Article translations stored', date, translations.filter(item => ['full', 'summary'].includes(item.translation_status)).length);
+}
+
+async function runScheduledCrawl(env, ctx, cron) {
+  const date = getEditionDate();
+  // 재시도 Cron은 저장된 뉴스가 있으면 종료
+  if (cron !== MAIN_CRON && await env.DB.prepare('SELECT 1 FROM news WHERE date = ? LIMIT 1').bind(date).first()) return;
+  await crawlAndStore(env, date, ctx, false, false, CRON_TRANSLATION_DEADLINE_MS);
 }
 
 const NOINDEX_HEADERS = {
@@ -398,10 +421,10 @@ export default {
     }
   },
 
-  // Cron 트리거 (매일 UTC 14:00 = KST 23:00)
+  // Cron 트리거 (매일 KST 23:00 수집, 저장된 뉴스가 없을 때만 23:30 재시도)
   async scheduled(event, env, ctx) {
     ctx.waitUntil(
-      crawlAndStore(env, null, ctx).catch(async (err) => {
+      runScheduledCrawl(env, ctx, event.cron).catch(async (err) => {
         console.error('[HN News] 크롤링 실패:', err);
         try {
           await fetch('https://chatbot-api.yama5993.workers.dev/error-logs', {

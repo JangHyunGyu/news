@@ -14,7 +14,7 @@ globs = ["**/*.html", "**/*.xml"]
 fallthrough = true
 
 [triggers]
-crons = ["0 14 * * *"]  # 매일 UTC 14:00 = KST 23:00
+crons = ["0 14 * * *", "30 14 * * *"]  # 매일 KST 23:00 수집, 23:30 누락분 재시도
 
 [[d1_databases]]
 binding = "DB"

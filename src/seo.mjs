@@ -63,7 +63,7 @@ export function renderEdition(template, edition, requestedDate) {
     .replace('<p class="hero-date" id="hero-date"></p>', `<p class="hero-date" id="hero-date">${dateLabel(edition.date)}</p>`)
     .replace(/(<section class="news-list" id="news-list"[^>]*>)[\s\S]*?(<\/section>)/, () => `<section class="news-list" id="news-list" aria-label="뉴스 목록">${renderCards(edition.news)}</section>`)
     .replace(/<noscript>[\s\S]*?<\/noscript>/, '')
-    .replace('<script>\n  const API', `<script id="news-data" type="application/json">${json(edition)}</script>\n<script>\n  const API`);
+    .replace('<script>\n  const API', () => `<script id="news-data" type="application/json">${json(edition)}</script>\n<script>\n  const API`);
   for (const [id, date] of [['prev', edition.prevDate], ['next', edition.nextDate]]) {
     if (date) html = html.replace(`id="btn-${id}" role="button" aria-disabled="true"`, `id="btn-${id}" role="button" aria-disabled="false" href="${date === current ? '/hn/' : editionPath(date)}"`);
   }

@@ -212,3 +212,30 @@ test('news replacement is one transaction and refresh never deletes the existing
   assert.equal(batches[1][0].values[6], 'explained_full_v1');
   assert.match(batches[1][1].sql, /ON CONFLICT\(source_key, source_item_id\) DO UPDATE/);
 });
+
+test('the deadline keeps finished articles, fails the rest and ignores late workers', async () => {
+  const { prepareNews } = await pipelineModule;
+  const stories = [1, 2, 3, 4, 5, 6].map(id => ({ id, title: `Story ${id}`, original_content: `Source ${id}.` }));
+  const waiting = [];
+  let calls = 0;
+  const answer = prompt => {
+    if (prompt.startsWith('[NEWS_NONIT_REWRITE]')) return { text: '{"what":"too short"}' };
+    if (prompt.startsWith('[NEWS_GUIDE_')) return { text: '{"what":"기초 설명","why":"주목할 이유","impact":"생활 속 영향"}' };
+    const segments = JSON.parse(prompt.split('Source segments:\n')[1]);
+    return { text: JSON.stringify({ translated: '완료된 제목', summary: '미리보기', guideNotes: 'Facts.', segments: segments.map(s => ({ id: s.id, text: s.text })) }) };
+  };
+  const rows = await prepareNews(stories, prompt => {
+    calls++;
+    if (prompt.includes('Source 1.')) return Promise.resolve(answer(prompt));
+    return new Promise(resolve => waiting.push(() => resolve(answer(prompt))));
+  }, async () => { throw Error('Unexpected fetch'); }, { deadlineMs: 150 });
+  assert.deepEqual(rows.map(row => row.translation_status), ['full', 'failed', 'failed', 'failed', 'failed', 'failed']);
+  assert.equal(waiting.length, 4);
+  assert.equal(rows[1].translated, 'Story 2');
+  assert.equal(rows[1].original_content, 'Source 2.');
+  const before = JSON.stringify(rows), callsAtDeadline = calls;
+  waiting.forEach(finish => finish());
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(JSON.stringify(rows), before);
+  assert.equal(calls, callsAtDeadline);
+});
